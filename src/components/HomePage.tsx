@@ -12,8 +12,8 @@ import { useAppDispatch, useAppSelector } from '../store/hooks.ts';
 import { setPublicPage } from '../store/uiSlice.ts';
 import { ParticlesHero } from './ParticlesHero.tsx';
 
-const HERO_SERVERS_IMG = '/src/assets/images/cloud_hero_servers_1798368779167.jpg';
-const ARCH_PREVIEW_IMG = '/src/assets/images/about_architecture_1798368779725.jpg';
+const HERO_SERVERS_IMG = '/src/assets/images/cloud_hero_servers.png';
+const ARCH_PREVIEW_IMG = '/src/assets/images/about_architecture.png';
 
 export function HomePage() {
   const dispatch = useAppDispatch();
@@ -79,27 +79,8 @@ export function HomePage() {
               </div>
             </div>
 
-            {/* Right bespoke isometric cloud server visual */}
-            <div className="lg:col-span-6 flex justify-center lg:justify-end">
-              <motion.div
-                initial={{ opacity: 0, y: 18 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                className="relative w-full max-w-[520px] bg-white p-2.5 shadow-2xl border border-white/40"
-              >
-                <img
-                  src={HERO_SERVERS_IMG}
-                  alt="Isometric cloud storage server cluster surrounded by soft clouds"
-                  className="w-full h-auto object-cover block"
-                />
-                <div className="px-2 pt-2.5 pb-1 flex items-center justify-between text-[11px] font-medium text-slate-600">
-                  <span>Move or click hero sky for particles</span>
-                  <span className="font-mono text-slate-400">
-                    {themeColor.toUpperCase()} · {themeMode.toUpperCase()}
-                  </span>
-                </div>
-              </motion.div>
-            </div>
+            {/* Right transparent PNG isometric cloud server cluster floating cleanly on the hero gradient */}
+            
           </div>
 
           {/* Secondary editorial row matching the wave hero band */}

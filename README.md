@@ -5,7 +5,7 @@ A minimalist full-stack cloud file dashboard built on top of the deployed Spring
 ## Key Features
 
 - **Public Site & Split-Screen Login**
-  - **Home**: Sweeping theme-gradient wave hero with an interactive **particles.js** constellation (`@tsparticles/engine` + `@tsparticles/slim`), isometric cloud server visual, stack overview, and feature showcase.
+  - **Home**: Sweeping theme-gradient wave hero with an interactive **particles.js** constellation (`@tsparticles/engine` + `@tsparticles/slim`), a floating transparent-background PNG cloud server cutout (`cloud_hero_servers.png`), PNG storage architecture showcase (`about_architecture.png`), stack overview, and feature highlights.
   - **About**: Interactive SVG request pipeline diagram paired with cloud storage architecture imagery.
   - **Contact**: Minimalist workspace visual and client-side validated message form.
   - **Login**: Split-screen open-field admin sign-in (no inner card wrapper) with an organic wave seam and full-bleed aerial visual.
@@ -110,12 +110,12 @@ npm run dev
 └── src/
     ├── App.tsx                  # App shell, theme application, public/dashboard routing
     ├── index.css                # Tailwind v4, 12 DaisyUI themes, sharp button rules
-    ├── assets/images/           # Generated editorial visuals for Home, About, Contact, Login
+    ├── assets/images/           # PNG Home visuals (transparent hero cutout + architecture) & About/Contact/Login imagery
     ├── services/api.ts          # Typed API client, in-memory token, dataUrl validator
     ├── types/cloud.ts           # Shared TypeScript interfaces & theme color metadata
     ├── store/                   # Redux Toolkit slices (auth, projects, assets + cache, ui)
     └── components/
-        ├── HomePage.tsx         # Gradient wave hero + particles.js + cloud visuals
+        ├── HomePage.tsx         # Gradient wave hero + particles.js + transparent PNG cloud cutout
         ├── AboutPage.tsx        # Architecture banner + interactive SVG pipeline
         ├── ContactPage.tsx      # Workspace photo + validated contact form
         ├── LoginScreen.tsx      # Split-screen open-field admin login
