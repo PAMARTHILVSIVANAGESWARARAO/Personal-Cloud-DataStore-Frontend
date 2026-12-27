@@ -1,0 +1,542 @@
+# Personal Cloud DataStore API
+
+Spring Boot 4.2.1 / Java 21 REST API that proxies project and asset operations to the Google Apps Script web app. The Apps Script deployment and the `Assets` sheet remain the source of truth; the browser never calls Google Apps Script directly.
+
+## Run locally
+
+1. Copy `.env.example` to `.env` and replace the placeholder with the deployed `/exec` URL. Spring imports `.env` as a properties file; `GAS_SCRIPT_URL` can instead be supplied as an environment variable.
+2. Start the service:
+
+   ```sh
+   ./mvnw spring-boot:run
+   ```
+
+   The API listens on `http://localhost:8080`. Set `CORS_ALLOWED_ORIGINS` to a comma-separated list of trusted frontend origins. Connect and read timeouts are configurable with `GAS_CONNECT_TIMEOUT` and `GAS_READ_TIMEOUT`.
+3. Run tests with `./mvnw test`.
+
+`GAS_SCRIPT_URL` is read only by Spring configuration. It is not embedded in source or sent to clients. No API keys are used. The HTTP client follows Apps Script's POST redirect and applies the configured timeouts. The app does not log the script URL or upload contents.
+
+## Deploy to Render
+
+1. Create a **Web Service** on Render and connect this repository. Render detects the root `Dockerfile` and builds the image; Docker does not need to be installed on your computer.
+2. In the service's **Environment** settings, add `GAS_SCRIPT_URL` with your deployed Google Apps Script `/exec` URL. Set `CORS_ALLOWED_ORIGINS` to the comma-separated frontend origins allowed to call this API.
+3. Deploy. Render provides `PORT` automatically, and the app listens on it (falling back to `8080` for local runs).
+
+Do not add `.env` to the Docker image or commit it; configure deployment values in Render's environment settings.
+
+Uploads and replacements accept multipart data up to 10 MB. The service builds a `data:<mime>;base64,<encoded>` URI from the uploaded bytes and sends it to Apps Script; clients must not send a `dataUrl`. `fileType` must be `img`, `pdf`, `music`, `video`, or `other`. For an image, send `fileType=img`; for example, the URI begins `data:image/png;base64,`.
+
+## API errors
+
+Errors use this JSON shape:
+
+```json
+{"ok":false,"error":"fileType must be one of img, pdf, music, video, other"}
+```
+
+Typical HTTP status codes are 400 for invalid/missing input, 404 when Apps Script reports an entity not found, 413 for a payload over 10 MB, 415 for unsupported content types, 502 for an invalid/unavailable upstream response, and 504 for an upstream timeout. No error response contains a stack trace or GAS URL. The API forwards successful Apps Script JSON responses; `POST /api/projects` uses 201 for a new project and 200 for an idempotent existing project.
+
+## Test the API with Hoppscotch
+
+1. Open Hoppscotch and create/select an environment such as **Personal Cloud Local**.
+2. Add these environment variables:
+   | Variable      | Value                                           |
+   | ------------- | ----------------------------------------------- |
+   | `baseUrl`   | `http://localhost:8080`                       |
+   | `projectId` | Set from a project create/list/resolve response |
+   | `assetId`   | Set from an asset upload/list response          |
+3. Select that environment. Use `<<baseUrl>>`, `<<projectId>>`, and `<<assetId>>` in request URLs below. Hoppscotch substitutes the active environment variables.
+4. For JSON requests, set **Body → JSON**. For uploads/replacements, set **Body → Multipart/Form-Data**. Let Hoppscotch set the multipart `Content-Type` boundary automatically.
+5. Click **Send** and inspect the status and JSON response. Copy `projectId` from the create/list/resolve response into the environment before testing project assets; similarly copy an uploaded `assetId`.
+
+No Hoppscotch request needs a GAS URL or API key. All calls go to the Spring API.
+
+## API Reference
+
+In each Hoppscotch request, use the method, URL, and content type shown below. Select **Body → JSON** for JSON requests. For multipart requests select **Body → Multipart/Form-Data**, set the `file` field to type **File**, and let Hoppscotch create the multipart boundary.
+
+### Project Routes
+
+#### `POST /api/projects`
+
+Create a project. Creation is idempotent by project label.
+
+| Property     | Value                        |
+| ------------ | ---------------------------- |
+| Method       | `POST`                     |
+| URL          | `<<baseUrl>>/api/projects` |
+| Content-Type | `application/json`         |
+
+**Request Body:**
+
+```json
+{"projectLabel":"Portfolio"}
+```
+
+| Field            | Type   | Required | Notes                |
+| ---------------- | ------ | -------- | -------------------- |
+| `projectLabel` | string | Yes      | Project display name |
+
+**Response `201` — New project:**
+
+```json
+{"ok":true,"alreadyExists":false,"projectId":"proj_1730000000000","projectLabel":"Portfolio","message":"Project created."}
+```
+
+**Response `200` — Project already exists:**
+
+```json
+{"ok":true,"alreadyExists":true,"projectId":"proj_1730000000000","projectLabel":"Portfolio","message":"Project already exists; returning existing projectId."}
+```
+
+Copy the returned `projectId` into the active Hoppscotch environment to use for asset requests.
+
+**Error Responses:**
+
+| Status  | Response                                                        | Cause                   |
+| ------- | --------------------------------------------------------------- | ----------------------- |
+| `400` | `{"ok":false,"error":"projectLabel is required"}`             | Missing or blank label  |
+| `502` | `{"ok":false,"error":"Asset storage service is unavailable"}` | Apps Script unavailable |
+
+---
+
+#### `GET /api/projects`
+
+List projects and their unique asset counts.
+
+| Property     | Value                        |
+| ------------ | ---------------------------- |
+| Method       | `GET`                      |
+| URL          | `<<baseUrl>>/api/projects` |
+| Content-Type | Not required                 |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"count":1,"projects":[{"projectId":"proj_1730000000000","projectLabel":"Portfolio","assetCount":2}]}
+```
+
+**Error Responses:**
+
+| Status  | Response                                                        | Cause                   |
+| ------- | --------------------------------------------------------------- | ----------------------- |
+| `502` | `{"ok":false,"error":"Asset storage service is unavailable"}` | Apps Script unavailable |
+| `504` | `{"ok":false,"error":"Asset storage service timed out"}`      | Upstream timeout        |
+
+---
+
+#### `GET /api/projects/by-label`
+
+Resolve a project ID from its label.
+
+| Property        | Value                                 |
+| --------------- | ------------------------------------- |
+| Method          | `GET`                               |
+| URL             | `<<baseUrl>>/api/projects/by-label` |
+| Query parameter | `label=Portfolio`                   |
+| Content-Type    | Not required                          |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"projectId":"proj_1730000000000","projectLabel":"Portfolio"}
+```
+
+**Error Responses:**
+
+| Status  | Response                                           | Cause                  |
+| ------- | -------------------------------------------------- | ---------------------- |
+| `400` | `{"ok":false,"error":"label is required"}`       | Missing or blank label |
+| `404` | `{"ok":false,"error":"Project label not found"}` | No matching project    |
+
+---
+
+#### `PATCH /api/projects/{projectId}`
+
+Rename a project.
+
+| Property     | Value                                      |
+| ------------ | ------------------------------------------ |
+| Method       | `PATCH`                                  |
+| URL          | `<<baseUrl>>/api/projects/<<projectId>>` |
+| Content-Type | `application/json`                       |
+
+**Request Body:**
+
+```json
+{"projectLabel":"Portfolio 2026"}
+```
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"projectId":"proj_1730000000000","projectLabel":"Portfolio 2026","updatedRows":3}
+```
+
+**Error Responses:**
+
+| Status  | Response                                            | Cause                      |
+| ------- | --------------------------------------------------- | -------------------------- |
+| `400` | `{"ok":false,"error":"projectLabel is required"}` | Missing or blank new label |
+| `404` | `{"ok":false,"error":"Project ID not found"}`     | Unknown project ID         |
+
+---
+
+#### `DELETE /api/projects/{projectId}`
+
+Delete a project and all its asset chunk rows.
+
+| Property     | Value                                      |
+| ------------ | ------------------------------------------ |
+| Method       | `DELETE`                                 |
+| URL          | `<<baseUrl>>/api/projects/<<projectId>>` |
+| Content-Type | Not required                               |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"projectId":"proj_1730000000000","deletedRows":3}
+```
+
+Apps Script counts all deleted sheet rows. Its contract treats an unknown project ID as successful with `deletedRows:0`.
+
+**Error Responses:**
+
+| Status  | Response                                                        | Cause                   |
+| ------- | --------------------------------------------------------------- | ----------------------- |
+| `502` | `{"ok":false,"error":"Asset storage service is unavailable"}` | Apps Script unavailable |
+| `504` | `{"ok":false,"error":"Asset storage service timed out"}`      | Upstream timeout        |
+
+---
+
+#### `GET /api/projects/stats`
+
+Return project and asset totals grouped by file type.
+
+| Property     | Value                              |
+| ------------ | ---------------------------------- |
+| Method       | `GET`                            |
+| URL          | `<<baseUrl>>/api/projects/stats` |
+| Content-Type | Not required                       |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"totalProjects":1,"totalAssets":2,"totalChunkRows":3,"byType":{"img":1,"pdf":1,"music":0,"video":0,"other":0}}
+```
+
+**Error Responses:**
+
+| Status  | Response                                                                      | Cause                        |
+| ------- | ----------------------------------------------------------------------------- | ---------------------------- |
+| `502` | `{"ok":false,"error":"Asset storage service returned an invalid response"}` | Invalid Apps Script response |
+| `504` | `{"ok":false,"error":"Asset storage service timed out"}`                    | Upstream timeout             |
+
+### Asset Routes
+
+Use the `projectId` returned by project create/list/resolve. **It is an ID, not a URL.**
+
+#### `POST /api/projects/{projectId}/assets`
+
+Upload a file to a project. In Hoppscotch choose **Body → Multipart/Form-Data**.
+
+| Property     | Value                                                     |
+| ------------ | --------------------------------------------------------- |
+| Method       | `POST`                                                  |
+| URL          | `<<baseUrl>>/api/projects/<<projectId>>/assets`         |
+| Content-Type | `multipart/form-data` (set automatically by Hoppscotch) |
+
+**Multipart Fields:**
+
+| Field        | Type | Required | Example / Notes                                      |
+| ------------ | ---- | -------- | ---------------------------------------------------- |
+| `file`     | File | Yes      | Choose `hero.png`                                  |
+| `feature`  | Text | No       | `homepage-hero`                                    |
+| `fileType` | Text | Yes      | `img`, `pdf`, `music`, `video`, or `other` |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"assetId":"ast_1730000000001","projectId":"proj_1730000000000","projectLabel":"Portfolio","totalChunks":1}
+```
+
+Copy `assetId` from the response into the Hoppscotch environment.
+
+**Error Responses:**
+
+| Status  | Response                                                                         | Cause                     |
+| ------- | -------------------------------------------------------------------------------- | ------------------------- |
+| `400` | `{"ok":false,"error":"fileType must be one of img, pdf, music, video, other"}` | Unsupported file type     |
+| `404` | `{"ok":false,"error":"Project ID not found"}`                                  | Unknown project           |
+| `413` | `{"ok":false,"error":"Upload exceeds the 10MB limit"}`                         | File exceeds upload limit |
+
+---
+
+#### `GET /api/projects/{projectId}/assets`
+
+List asset metadata. Use the optional query parameter to filter by category.
+
+| Property        | Value                                             |
+| --------------- | ------------------------------------------------- |
+| Method          | `GET`                                           |
+| URL             | `<<baseUrl>>/api/projects/<<projectId>>/assets` |
+| Query parameter | Optional: `fileType=img`                        |
+| Content-Type    | Not required                                      |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"projectId":"proj_1730000000000","count":1,"assets":[{"assetId":"ast_1730000000001","projectId":"proj_1730000000000","projectLabel":"Portfolio","feature":"homepage-hero","fileName":"hero.png","fileType":"img","mimeType":"image/png","totalChunks":1}]}
+```
+
+An unknown project returns an empty `assets` array.
+
+**Error Responses:**
+
+| Status  | Response                                                                         | Cause                   |
+| ------- | -------------------------------------------------------------------------------- | ----------------------- |
+| `400` | `{"ok":false,"error":"fileType must be one of img, pdf, music, video, other"}` | Unsupported filter      |
+| `502` | `{"ok":false,"error":"Asset storage service is unavailable"}`                  | Apps Script unavailable |
+
+---
+
+#### `GET /api/projects/{projectId}/assets/{assetId}`
+
+Fetch one asset including its stitched data URI.
+
+| Property     | Value                                                         |
+| ------------ | ------------------------------------------------------------- |
+| Method       | `GET`                                                       |
+| URL          | `<<baseUrl>>/api/projects/<<projectId>>/assets/<<assetId>>` |
+| Content-Type | Not required                                                  |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"assetId":"ast_1730000000001","projectId":"proj_1730000000000","projectLabel":"Portfolio","feature":"homepage-hero","fileName":"hero.png","fileType":"img","mimeType":"image/png","totalChunks":1,"dataUrl":"data:image/png;base64,iVBORw0KGgo..."}
+```
+
+The `dataUrl` contains the full encoded file and may be large. Use the metadata list for grids.
+
+**Error Responses:**
+
+| Status  | Response                                   | Cause                                |
+| ------- | ------------------------------------------ | ------------------------------------ |
+| `404` | `{"ok":false,"error":"Asset not found"}` | Asset does not exist in this project |
+
+---
+
+#### `PUT /api/projects/{projectId}/assets/{assetId}`
+
+Replace an asset's file and metadata. Use **Body → Multipart/Form-Data**.
+
+| Property     | Value                                                         |
+| ------------ | ------------------------------------------------------------- |
+| Method       | `PUT`                                                       |
+| URL          | `<<baseUrl>>/api/projects/<<projectId>>/assets/<<assetId>>` |
+| Content-Type | `multipart/form-data` (set automatically by Hoppscotch)     |
+
+**Multipart Fields:**
+
+| Field        | Type | Required | Example / Notes                                         |
+| ------------ | ---- | -------- | ------------------------------------------------------- |
+| `file`     | File | Yes      | Choose replacement file, e.g. `hero-v2.png`           |
+| `feature`  | Text | No       | New feature label; omitted preserves the existing label |
+| `fileType` | Text | Yes      | `img`, `pdf`, `music`, `video`, or `other`    |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"assetId":"ast_1730000000001","projectId":"proj_1730000000000","updated":"file_and_metadata","totalChunks":1}
+```
+
+**Error Responses:**
+
+| Status  | Response                                                                                         | Cause                          |
+| ------- | ------------------------------------------------------------------------------------------------ | ------------------------------ |
+| `400` | `{"ok":false,"error":"A required request parameter or multipart field is missing or invalid"}` | Missing file or required field |
+| `400` | `{"ok":false,"error":"fileType must be one of img, pdf, music, video, other"}`                 | Unsupported file type          |
+| `404` | `{"ok":false,"error":"Asset not found in project"}`                                            | Asset not in the given project |
+| `413` | `{"ok":false,"error":"Upload exceeds the 10MB limit"}`                                         | File exceeds upload limit      |
+
+---
+
+#### `PATCH /api/projects/{projectId}/assets/{assetId}`
+
+Update metadata only. Do not send a file or `dataUrl`.
+
+| Property     | Value                                                         |
+| ------------ | ------------------------------------------------------------- |
+| Method       | `PATCH`                                                     |
+| URL          | `<<baseUrl>>/api/projects/<<projectId>>/assets/<<assetId>>` |
+| Content-Type | `application/json`                                          |
+
+**Request Body:**
+
+```json
+{"feature":"campaign-spring","fileName":"spring-hero.png"}
+```
+
+| Field        | Type   | Required | Notes                                                |
+| ------------ | ------ | -------- | ---------------------------------------------------- |
+| `feature`  | string | No       | New feature label                                    |
+| `fileName` | string | No       | New file name                                        |
+| `fileType` | string | No       | `img`, `pdf`, `music`, `video`, or `other` |
+| `mimeType` | string | No       | Valid MIME type, e.g. `image/png`                  |
+
+At least one field must be supplied.
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"assetId":"ast_1730000000001","projectId":"proj_1730000000000","updated":"metadata"}
+```
+
+**Error Responses:**
+
+| Status  | Response                                                                         | Cause                          |
+| ------- | -------------------------------------------------------------------------------- | ------------------------------ |
+| `400` | `{"ok":false,"error":"At least one metadata field is required"}`               | No metadata fields supplied    |
+| `400` | `{"ok":false,"error":"fileType must be one of img, pdf, music, video, other"}` | Unsupported file type          |
+| `404` | `{"ok":false,"error":"Asset not found in project"}`                            | Asset not in the given project |
+
+---
+
+#### `DELETE /api/projects/{projectId}/assets/{assetId}`
+
+Delete an asset and its chunk rows.
+
+| Property     | Value                                                         |
+| ------------ | ------------------------------------------------------------- |
+| Method       | `DELETE`                                                    |
+| URL          | `<<baseUrl>>/api/projects/<<projectId>>/assets/<<assetId>>` |
+| Content-Type | Not required                                                  |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"assetId":"ast_1730000000001","deletedRows":1}
+```
+
+**Error Responses:**
+
+| Status  | Response                                              | Cause                                           |
+| ------- | ----------------------------------------------------- | ----------------------------------------------- |
+| `404` | `{"ok":false,"error":"Asset not found in project"}` | Asset missing or belongs to a different project |
+
+---
+
+#### `POST /api/assets/{assetId}/move`
+
+Move an asset to another existing project.
+
+| Property     | Value                                       |
+| ------------ | ------------------------------------------- |
+| Method       | `POST`                                    |
+| URL          | `<<baseUrl>>/api/assets/<<assetId>>/move` |
+| Content-Type | `application/json`                        |
+
+**Request Body:**
+
+```json
+{"targetProjectId":"proj_1730000000002"}
+```
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"assetId":"ast_1730000000001","targetProjectId":"proj_1730000000002","movedRows":1}
+```
+
+**Error Responses:**
+
+| Status  | Response                                               | Cause                  |
+| ------- | ------------------------------------------------------ | ---------------------- |
+| `400` | `{"ok":false,"error":"targetProjectId is required"}` | Missing target project |
+| `404` | `{"ok":false,"error":"Target project ID not found"}` | Unknown target project |
+
+---
+
+#### `GET /api/assets/search`
+
+Search asset metadata across projects.
+
+| Property        | Value                             |
+| --------------- | --------------------------------- |
+| Method          | `GET`                           |
+| URL             | `<<baseUrl>>/api/assets/search` |
+| Query parameter | `q=hero`                        |
+| Content-Type    | Not required                      |
+
+**Response `200` — Success:**
+
+```json
+{"ok":true,"query":"hero","count":1,"results":[{"assetId":"ast_1730000000001","projectId":"proj_1730000000000","projectLabel":"Portfolio","feature":"homepage-hero","fileName":"hero.png","fileType":"img","mimeType":"image/png","totalChunks":1}]}
+```
+
+**Error Responses:**
+
+| Status  | Response                                 | Cause                         |
+| ------- | ---------------------------------------- | ----------------------------- |
+| `400` | `{"ok":false,"error":"q is required"}` | Missing or blank search query |
+
+### Data URI behavior
+
+Clients upload file bytes as multipart form data and never submit a `dataUrl`. Spring creates `data:<mime>;base64,<encoded>` internally before forwarding JSON to Apps Script. The upload response returns the new `assetId`; retrieve the data URI later using `GET /api/projects/{projectId}/assets/{assetId}`.
+
+## React dashboard integration guide
+
+Project resolution happens before asset upload. A user may select an existing project's `projectId` from `GET /api/projects`, resolve it from a label, or create it; do not guess an ID or construct a project URL. The upload request uses that ID in `/api/projects/{projectId}/assets`.
+
+```ts
+const API = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8080";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API}${path}`, init);
+  const body = await response.json();
+  if (!response.ok || body.ok === false) {
+    throw new Error(body.error ?? `Request failed (${response.status})`);
+  }
+  return body as T;
+}
+
+// Resolve the project first (create is idempotent).
+const project = await request<{ projectId: string }>("/api/projects", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ projectLabel: "Portfolio" }),
+});
+
+// The projectId is mandatory to scope uploads and all project asset operations.
+const form = new FormData();
+form.append("file", selectedFile);
+form.append("feature", "homepage-hero");
+form.append("fileType", "img");
+const uploaded = await request<{ assetId: string }>(
+  `/api/projects/${encodeURIComponent(project.projectId)}/assets`,
+  { method: "POST", body: form }, // Do not set multipart Content-Type manually.
+);
+
+// Load metadata for a grid; fetch the full dataUrl only when a preview is needed.
+const listing = await request<{ assets: Array<{ assetId: string }> }>(
+  `/api/projects/${encodeURIComponent(project.projectId)}/assets`,
+);
+const fullAsset = await request<{ dataUrl: string }>(
+  `/api/projects/${encodeURIComponent(project.projectId)}/assets/${encodeURIComponent(uploaded.assetId)}`,
+);
+const previewSrc = fullAsset.dataUrl;
+```
+
+For production UI, model `selectedProjectId` as required state, show a project picker/create flow before enabling upload, disable submit while requests are pending, display the server's `error`, and refresh metadata after mutations. Do not place the GAS URL or any GAS credential in React. CORS is not access control: deploy the backend behind appropriate private-network or identity access controls if it is internet-reachable.
+
+## Copy/paste master prompt for building the React dashboard
+
+> Build a production-quality React + TypeScript dashboard for the existing Personal Cloud DataStore Spring Boot REST API. Use `VITE_API_BASE_URL` for the Spring API origin only; never call Google Apps Script directly and never add API keys or GAS URLs to the frontend.
+>
+> Implement an API client that checks `response.ok` and the JSON `ok` field, throws the server-provided `{ok:false,error}` message, supports JSON requests and multipart uploads, and does not set `Content-Type` manually for `FormData`.
+>
+> The key data-flow constraint is that every asset belongs to a project. On load, call `GET /api/projects`; let users select a project or create one with `POST /api/projects` (idempotent). Store the returned `projectId` as selected state. Disable upload until a valid `projectId` exists. Upload to `POST /api/projects/{projectId}/assets` using multipart fields `file`, `feature`, and `fileType` (`img|pdf|music|video|other`). Never invent a project URL/ID. Always encode path IDs.
+>
+> Build project list/create/rename/delete/stats screens; asset metadata grid with optional type filters; full asset preview by fetching `GET /api/projects/{projectId}/assets/{assetId}` only when needed; multipart full replacement; JSON metadata-only patch; delete; move to a project selected from the loaded project list; and global search. Confirm destructive deletes, show loading/empty/error states, handle 400/404/413/502/504 responses, and refresh affected data after each successful mutation. For previews, use the returned `dataUrl` as the image/audio/video source or a download link based on `mimeType`; do not fetch full data URIs for every grid item.
+>
+> Keep reusable typed API functions separate from components, add accessible labels and keyboard-friendly dialogs, validate required form fields client-side without replacing server validation, and include focused tests for project selection being required before upload, request construction, and API error handling. Do not implement authentication by exposing a secret in browser code; assume the Spring API is protected by deployment-level access controls.
